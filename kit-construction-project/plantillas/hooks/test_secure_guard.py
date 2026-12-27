@@ -642,10 +642,13 @@ def _():
                     if p.is_file()), None)
     if ajustes is None:
         raise Saltado("no hay settings.json junto a la guarda")
-    ordenes = [h["command"]
+    ganchos = [h
                for grupo in json.loads(ajustes.read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
                for h in grupo["hooks"] if "secure_guard" in h.get("command", "")]
-    assert len(ordenes) == 1, "settings.json no enchufa la guarda exactamente una vez"
+    assert len(ganchos) == 1, "settings.json no enchufa la guarda exactamente una vez"
+    # Si la envoltura no arranca o agota el tiempo, nadie imprime el "deny": sin esto
+    # Claude Code deja pasar la edicion.
+    assert ganchos[0].get("onFailure") == "block", 'falta "onFailure": "block" en el hook'
     with tempfile.TemporaryDirectory(prefix="con espacio ") as d:
         base = proyecto_con_skill(Path(d))
         hooks = base / ".claude" / "hooks"
@@ -655,7 +658,7 @@ def _():
         sub = base / "src"
         sub.mkdir()
         def lanzar(transcript: Path) -> str:
-            proc = subprocess.run([sh, "-c", ordenes[0]],
+            proc = subprocess.run([sh, "-c", ganchos[0]["command"]],
                                   input=json.dumps(peticion("x.ts", transcript, cwd=sub)),
                                   capture_output=True, text=True, cwd=str(sub),
                                   env=entorno_limpio(CLAUDE_PROJECT_DIR=str(base)))

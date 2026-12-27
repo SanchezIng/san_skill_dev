@@ -18,6 +18,7 @@
             "type": "command",
             "command": "bash \"${CLAUDE_PROJECT_DIR:-.}\"/.claude/hooks/secure_guard.sh",
             "timeout": 10,
+            "onFailure": "block",
             "statusMessage": "Comprobando secure-coding-guard..."
           }
         ]

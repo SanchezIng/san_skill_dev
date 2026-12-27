@@ -7,7 +7,7 @@ un changelog que solo lista archivos no evita repetir el error.
 
 Cierra lo que la entrada de abajo dejaba abierto.
 
-**Qué se rompía.** Tres caminos por los que una edición pasaba sin guarda y sin síntoma:
+**Qué se rompía.** Cuatro caminos por los que una edición pasaba sin guarda y sin síntoma:
 
 1. **Entrada ilegible.** Un JSON que no se podía leer contaba como «nada que revisar».
    No hacía falta que viniera roto: `sys.stdin` usa la codificación de la máquina, y en
@@ -18,10 +18,13 @@ Cierra lo que la entrada de abajo dejaba abierto.
    no instalada. Ahora manda `CLAUDE_PROJECT_DIR`. **No cubre** abrir `claude` desde
    `src/`: ahí Claude Code no lee el `settings.json` de la raíz y no hay hook que valga.
 3. **La guarda revienta.** Si Python salía con error, la envoltura no decía nada. Ahora bloquea.
+4. **La envoltura no arranca o agota los 10 s.** Nadie llega a imprimir el bloqueo y Claude
+   Code deja pasar la edición. Lo cierra `"onFailure": "block"` (Claude Code ≥ 2.1.295).
 
 **Hay que tocar a mano los proyectos ya instalados:** `settings.json` es configuración y
 el instalador no la pisa. En el hook `PreToolUse`, el comando pasa a ser
-`"bash \"${CLAUDE_PROJECT_DIR:-.}\"/.claude/hooks/secure_guard.sh"`. El caso nuevo «el
+`"bash \"${CLAUDE_PROJECT_DIR:-.}\"/.claude/hooks/secure_guard.sh"`,
+y se añade `"onFailure": "block"`. El caso nuevo «el
 comando de settings.json encuentra la envoltura desde una subcarpeta» falla hasta hacerlo.
 
 **Cómo se verificó.** Ocho casos nuevos (26 → 34), y el del JSON roto ahora exige que bloquee:
