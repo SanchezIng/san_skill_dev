@@ -68,6 +68,12 @@ def proyecto_con_skill(base: Path, instalada: bool = True) -> Path:
     return base
 
 
+def entorno_limpio(**extra: str) -> dict:
+    """El entorno sin la raiz del proyecto real, que mandaria sobre la de mentira."""
+    entorno = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+    return {**entorno, **extra}
+
+
 def correr(entrada: dict, cwd: Path | None = None) -> dict:
     """Ejecuta la guarda y devuelve {'salida': dict|None, 'codigo': int}."""
     proc = subprocess.run(
@@ -76,6 +82,7 @@ def correr(entrada: dict, cwd: Path | None = None) -> dict:
         capture_output=True,
         text=True,
         cwd=str(cwd) if cwd else None,
+        env=entorno_limpio(),
     )
     texto = proc.stdout.strip()
     return {
@@ -531,15 +538,139 @@ def _():
         assert "no hay Python" in proc.stdout, proc.stdout
 
 
-@caso("entrada basura (JSON roto) no revienta ni deja pasar en silencio")
+@caso("si `python3` y `python` no funcionan, la envoltura usa `py -3`")
 def _():
-    proc = subprocess.run(
-        [sys.executable, str(GUARDA)],
-        input="{esto no es json",
-        capture_output=True, text=True,
-    )
+    with tempfile.TemporaryDirectory() as d:
+        real = Path(sys.executable).as_posix()
+        proc = _correr_envoltura_con(d, {
+            "python3": ALIAS_STORE, "python": ALIAS_STORE,
+            "py": f'[ "$1" = "-3" ] || exit 49\nshift\nexec "{real}" "$@"'})
+        assert "no hay rastro" in " ".join(proc.stdout.split()).replace("\\n", " "), proc.stdout
+
+
+@caso("si la guarda revienta (sale con error), la envoltura BLOQUEA")
+def _():
+    with tempfile.TemporaryDirectory() as d:
+        real = Path(sys.executable).as_posix()
+        # Pasa la prueba de `-c` y luego falla al ejecutar la guarda.
+        proc = _correr_envoltura_con(d, {
+            "python3": ALIAS_STORE,
+            "python": f'[ "$1" = "-c" ] && exec "{real}" "$@"\nexit 1'})
+        assert '"deny"' in proc.stdout, f"stdout={proc.stdout!r} stderr={proc.stderr!r}"
+        json.loads(proc.stdout)
+
+
+# --- entrada ilegible: no poder leerla no es que no haya nada que mirar -------
+
+def _correr_crudo(entrada: bytes, base: Path, **entorno: str) -> str:
+    proc = subprocess.run([sys.executable, str(GUARDA)], input=entrada, capture_output=True,
+                          cwd=str(base), env=entorno_limpio(**entorno))
     assert proc.returncode == 0, proc.stderr
-    assert "allow" not in proc.stdout
+    return proc.stdout.decode("utf-8")
+
+
+@caso("entrada ilegible (JSON roto, vacia, no-UTF-8 o que no es un objeto): BLOQUEA")
+def _():
+    with tempfile.TemporaryDirectory() as d:
+        base = proyecto_con_skill(Path(d))
+        for basura in (b"{esto no es json", b"", b'{"tool_name": "\xff"}', b"[]", b"null"):
+            salida = _correr_crudo(basura, base)
+            assert '"deny"' in salida, f"{basura!r} -> {salida!r}"
+
+
+@caso("el aviso de entrada ilegible NO cita el contenido de la edicion")
+def _():
+    with tempfile.TemporaryDirectory() as d:
+        base = proyecto_con_skill(Path(d))
+        for basura in (b'{"new_string": "CANARIO-7Q', b'{"new_string": "CANARIO-7Q\xff"}'):
+            salida = _correr_crudo(basura, base)
+            assert '"deny"' in salida and "CANARIO" not in salida, salida
+
+
+@caso("entrada ilegible SIN la skill instalada: callada (no hay nada que invocar)")
+def _():
+    with tempfile.TemporaryDirectory() as d:
+        base = proyecto_con_skill(Path(d), instalada=False)
+        assert _correr_crudo(b"{esto no es json", base) == ""
+
+
+@caso("un Windows con cp1252 lee igual una edicion con tildes en mayuscula")
+def _():
+    with tempfile.TemporaryDirectory() as d:
+        base = proyecto_con_skill(Path(d))
+        t = transcript_con(Path(d), "sin evidencia\n")
+        datos = peticion("src/x.ts", t, cwd=base)
+        datos["tool_input"]["new_string"] = "CR\u00cdTICO"
+        salida = _correr_crudo(json.dumps(datos, ensure_ascii=False).encode("utf-8"), base,
+                               PYTHONIOENCODING="cp1252", PYTHONUTF8="0")
+        # El motivo exacto: que bloquee por falta de skill, no por ilegible.
+        assert "no hay\\nrastro" in salida, salida
+
+
+# --- la raiz del proyecto no es la carpeta desde la que se lanza --------------
+
+@caso("lanzada desde una subcarpeta encuentra la skill (por entorno y subiendo desde cwd)")
+def _():
+    with tempfile.TemporaryDirectory() as d:
+        base = proyecto_con_skill(Path(d))
+        sub = base / "src" / "app"
+        sub.mkdir(parents=True)
+        t = transcript_con(Path(d), "sin evidencia\n")
+        entrada = json.dumps(peticion("x.ts", t, cwd=sub)).encode("utf-8")
+        for entorno in ({"CLAUDE_PROJECT_DIR": str(base)}, {}):
+            salida = _correr_crudo(entrada, sub, **entorno)
+            assert '"deny"' in salida, f"{entorno} -> {salida!r}"
+
+
+@caso("CLAUDE_PROJECT_DIR manda sobre el cwd (que puede ser otro proyecto)")
+def _():
+    with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as otro:
+        base = proyecto_con_skill(Path(d))
+        ajeno = proyecto_con_skill(Path(otro), instalada=False)
+        t = transcript_con(Path(d), "sin evidencia\n")
+        entrada = json.dumps(peticion("x.ts", t, cwd=ajeno)).encode("utf-8")
+        assert '"deny"' in _correr_crudo(entrada, ajeno, CLAUDE_PROJECT_DIR=str(base))
+
+
+@caso("el comando de settings.json encuentra la envoltura desde una subcarpeta")
+def _():
+    sh = shutil.which("sh")
+    if not sh:
+        raise Saltado("no hay `sh` en esta maquina")
+    # En el kit la plantilla esta al lado; instalada, un nivel mas arriba.
+    ajustes = next((p for p in (AQUI / "settings.json", AQUI.parent / "settings.json")
+                    if p.is_file()), None)
+    if ajustes is None:
+        raise Saltado("no hay settings.json junto a la guarda")
+    ganchos = [h
+               for grupo in json.loads(ajustes.read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
+               for h in grupo["hooks"] if "secure_guard" in h.get("command", "")]
+    assert len(ganchos) == 1, "settings.json no enchufa la guarda exactamente una vez"
+    # Si la envoltura no arranca o agota el tiempo, nadie imprime el "deny": sin esto
+    # Claude Code deja pasar la edicion.
+    assert ganchos[0].get("onFailure") == "block", 'falta "onFailure": "block" en el hook'
+    with tempfile.TemporaryDirectory(prefix="con espacio ") as d:
+        base = proyecto_con_skill(Path(d))
+        hooks = base / ".claude" / "hooks"
+        hooks.mkdir()
+        for nombre in ("secure_guard.py", "secure_guard.sh"):
+            shutil.copy(AQUI / nombre, hooks / nombre)
+        sub = base / "src"
+        sub.mkdir()
+        def lanzar(transcript: Path) -> str:
+            proc = subprocess.run([sh, "-c", ganchos[0]["command"]],
+                                  input=json.dumps(peticion("x.ts", transcript, cwd=sub)),
+                                  capture_output=True, text=True, cwd=str(sub),
+                                  env=entorno_limpio(CLAUDE_PROJECT_DIR=str(base)))
+            assert proc.returncode == 0, proc.stderr
+            return proc.stdout
+
+        # El motivo exacto: una guarda rota tambien dice "deny", y bloquearia a todos.
+        sin = lanzar(transcript_con(Path(d), "sin evidencia\n"))
+        assert "no hay\\nrastro" in sin, sin
+        con = lanzar(transcript_con(
+            Path(d), json.dumps({"input": {"skill": "secure-coding-guard"}}) + "\n", "ok.jsonl"))
+        assert con == "", f"bloquea a quien esta en regla: {con!r}"
 
 
 def main() -> int:

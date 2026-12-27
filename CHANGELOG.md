@@ -3,6 +3,37 @@
 Cambios del catálogo. Cada entrada dice **qué se rompía**, no solo qué se tocó:
 un changelog que solo lista archivos no evita repetir el error.
 
+## 2026-12-27 (b) — La guarda de seguridad se callaba si no podía leer la edición o no estaba en la raíz
+
+Cierra lo que la entrada de abajo dejaba abierto.
+
+**Qué se rompía.** Cuatro caminos por los que una edición pasaba sin guarda y sin síntoma:
+
+1. **Entrada ilegible.** Un JSON que no se podía leer contaba como «nada que revisar».
+   No hacía falta que viniera roto: `sys.stdin` usa la codificación de la máquina, y en
+   un Windows con cp1252 bastaba una «Í» en el texto. Ahora se lee como UTF-8 y, si no se
+   puede interpretar, se bloquea.
+2. **Subcarpeta.** El comando de `settings.json` era relativo y la guarda buscaba la skill
+   en el `cwd`. Tras un `cd src` en la sesión, o no se encontraba el script o se daba la skill por
+   no instalada. Ahora manda `CLAUDE_PROJECT_DIR`. **No cubre** abrir `claude` desde
+   `src/`: ahí Claude Code no lee el `settings.json` de la raíz y no hay hook que valga.
+3. **La guarda revienta.** Si Python salía con error, la envoltura no decía nada. Ahora bloquea.
+4. **La envoltura no arranca o agota los 10 s.** Nadie llega a imprimir el bloqueo y Claude
+   Code deja pasar la edición. Lo cierra `"onFailure": "block"` (Claude Code ≥ 2.1.295).
+
+**Hay que tocar a mano los proyectos ya instalados:** `settings.json` es configuración y
+el instalador no la pisa. En el hook `PreToolUse`, el comando pasa a ser
+`"bash \"${CLAUDE_PROJECT_DIR:-.}\"/.claude/hooks/secure_guard.sh"`,
+y se añade `"onFailure": "block"`. El caso nuevo «el
+comando de settings.json encuentra la envoltura desde una subcarpeta» falla hasta hacerlo.
+
+**Cómo se verificó.** Ocho casos nuevos (26 → 34), y el del JSON roto ahora exige que bloquee:
+antes solo miraba que no saliera `allow`, y por eso tapaba el fallo. Cinco se vieron en
+rojo con la versión anterior (ese y cuatro nuevos). Dos fijan lo que ya iba
+bien: que se use `py -3` si hace falta y que calle si la skill no está instalada. Los
+otros dos, y exigir el motivo exacto del bloqueo, salieron de sabotear la guarda: tres
+roturas sobrevivían a la suite y ahora la tumban.
+
 ## 2026-12-27 — La guarda de seguridad elegía un Python que no funciona y dejaba pasar todo
 
 Octavo retorno proyecto→kit: dos arreglos de la guarda `secure_guard`, ya en uso en
@@ -23,8 +54,7 @@ invocación del padre no le vale.
 así que lo reproducen también en Linux. Con la envoltura anterior caen los dos; en un
 Windows con el alias real cae además el caso de delegación, que ya existía.
 
-**Lo que queda abierto.** Un JSON ilegible por stdin todavía pasa sin bloquear, y la
-guarda depende del directorio de trabajo para encontrar la skill.
+**Lo que quedaba abierto** lo cierra la entrada de arriba.
 
 ## 2026-08-31 — «Ante la duda, abre issue» llenó el tablero de avisos y tapó el trabajo
 
