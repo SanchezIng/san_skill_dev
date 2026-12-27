@@ -183,6 +183,36 @@ def hay_evidencia(ruta: str | None) -> bool | None:
     return False
 
 
+def transcript_propio(datos: dict) -> str | None:
+    """El transcript de QUIEN edita: la sesion principal o el subagente.
+
+    Dentro de un subagente llega `agent_id`, pero `transcript_path` sigue siendo
+    el de la sesion PADRE; la invocacion de la skill que hizo el subagente vive
+    en `<sesion>/subagents/agent-<agent_id>.jsonl`. Sin esto la guarda bloqueaba
+    SIEMPRE a todo subagente —la invocara o no— y la unica salida era escribir
+    por Bash, o sea saltarse la guarda entera (T-315: los dos agentes de T-291 y
+    T-295 acabaron asi el 2026-10-06).
+
+    La evidencia del padre NO vale para el subagente: cada agente que escribe
+    codigo aplica la skill el mismo. El `agent_id` llega de fuera y se usa en
+    una ruta: lista blanca, como el session_id.
+    """
+    ruta = datos.get("transcript_path")
+    agente = datos.get("agent_id")
+    if not agente:
+        return ruta
+    limpio = re.sub(r"[^A-Za-z0-9_-]", "", str(agente))[:64]
+    if not limpio or not ruta:
+        return None  # subagente sin forma de localizar su transcript
+    ruta = str(ruta)
+    propio = f"agent-{limpio}.jsonl"
+    # Si algun dia el harness pasa ya el transcript del subagente, se usa tal cual.
+    if ruta.replace("\\", "/").endswith(f"/subagents/{propio}"):
+        return ruta
+    base = ruta[: -len(".jsonl")] if ruta.endswith(".jsonl") else ruta
+    return f"{base}/subagents/{propio}"
+
+
 def marcador(session_id: str) -> Path | None:
     """Fichero de marca para no bloquear en bucle cuando no se puede verificar.
 
@@ -235,7 +265,7 @@ def main() -> int:
     if not skill_instalada(datos.get("cwd") or None):
         return 0
 
-    evidencia = hay_evidencia(datos.get("transcript_path"))
+    evidencia = hay_evidencia(transcript_propio(datos))
     if evidencia is True:
         return 0
     if evidencia is False:
@@ -244,7 +274,9 @@ def main() -> int:
     # No se pudo verificar. Bloquea una vez y a partir de ahi avisa en cada
     # edicion: quedarse bloqueando eternamente dejaria la sesion muerta, y
     # callarse convertiria la guarda en un adorno sin que nadie se entere.
-    marca = marcador(datos.get("session_id", ""))
+    # Por subagente: que el padre ya se llevara su bloqueo no exime al agente.
+    agente = datos.get("agent_id") or ""
+    marca = marcador(f"{datos.get('session_id', '')}-{agente}" if agente else datos.get("session_id", ""))
     if marca is not None and marca.exists():
         return avisar(AVISO_DEGRADADO)
     if marca is not None:

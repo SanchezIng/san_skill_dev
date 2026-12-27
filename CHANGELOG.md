@@ -3,6 +3,29 @@
 Cambios del catálogo. Cada entrada dice **qué se rompía**, no solo qué se tocó:
 un changelog que solo lista archivos no evita repetir el error.
 
+## 2026-12-27 — La guarda de seguridad elegía un Python que no funciona y dejaba pasar todo
+
+Octavo retorno proyecto→kit: dos arreglos de la guarda `secure_guard`, ya en uso en
+el proyecto donde se midieron.
+
+**Qué se rompía (1).** `secure_guard.sh` se quedaba con el primer nombre que existiera
+en el PATH. En Windows `python3` puede ser el alias de Microsoft Store: existe, sale
+con error y no imprime nada. Claude Code lo lee como «el hook no opina» y la edición
+pasaba sin guarda, sin ningún síntoma. Ahora cada candidato (`python3`, `python`,
+`py -3`) tiene que ejecutar algo antes de usarse, y si ninguno funciona se bloquea.
+
+**Qué se rompía (2).** Dentro de un subagente, la guarda leía el transcript de la sesión
+padre. Lo bloqueaba aunque hubiera invocado la skill, y la única salida era escribir por
+Bash, o sea saltarse la guarda. Ahora lee el transcript del propio subagente; la
+invocación del padre no le vale.
+
+**Cómo se verificó.** Dos casos nuevos ponen un `python3` falso por delante en el PATH,
+así que lo reproducen también en Linux. Con la envoltura anterior caen los dos; en un
+Windows con el alias real cae además el caso de delegación, que ya existía.
+
+**Lo que queda abierto.** Un JSON ilegible por stdin todavía pasa sin bloquear, y la
+guarda depende del directorio de trabajo para encontrar la skill.
+
 ## 2026-08-31 — «Ante la duda, abre issue» llenó el tablero de avisos y tapó el trabajo
 
 Séptimo retorno proyecto→kit. `/cerrar-sesion` gana **dos filtros antes de abrir

@@ -283,6 +283,75 @@ def _():
         assert res["salida"] is None, f"no supo abrir {bash}: {res['crudo']}"
 
 
+# --- subagentes (T-315) -------------------------------------------------------
+# Dentro de un subagente llega `agent_id` y `transcript_path` sigue siendo el del
+# PADRE. Antes de T-315 la guarda leia el del padre: bloqueaba siempre al
+# subagente aunque hubiera invocado la skill, y los agentes la rodeaban por Bash.
+
+def sesion_con_subagente(d: Path, padre: str, agente_id: str, agente: str) -> Path:
+    """Crea `<sesion>.jsonl` y `<sesion>/subagents/agent-<id>.jsonl`, como el harness."""
+    t = transcript_con(d, padre, nombre="sesion.jsonl")
+    sub = d / "sesion" / "subagents"
+    sub.mkdir(parents=True)
+    (sub / f"agent-{agente_id}.jsonl").write_text(agente, encoding="utf-8")
+    return t
+
+
+SKILL = json.dumps({"name": "Skill", "input": {"skill": "secure-coding-guard"}}) + "\n"
+
+
+@caso("SUBAGENTE que invoco la skill -> callada (lee SU transcript, no el del padre)")
+def _():
+    with tempfile.TemporaryDirectory() as d:
+        base = proyecto_con_skill(Path(d))
+        t = sesion_con_subagente(Path(d), "nada\n", "a3ca85", SKILL)
+        datos = peticion("src/x.ts", t, cwd=base)
+        datos["agent_id"] = "a3ca85"
+        res = correr(datos, cwd=base)
+        assert res["salida"] is None, res["crudo"]
+
+
+@caso("SUBAGENTE sin la skill BLOQUEA aunque el PADRE si la invocara")
+def _():
+    with tempfile.TemporaryDirectory() as d:
+        base = proyecto_con_skill(Path(d))
+        t = sesion_con_subagente(Path(d), SKILL, "b1", "nada\n")
+        datos = peticion("src/x.ts", t, cwd=base)
+        datos["agent_id"] = "b1"
+        res = correr(datos, cwd=base)
+        assert bloquea(res), "la evidencia del padre eximio al subagente"
+
+
+@caso("SUBAGENTE: un agent_id con ../ se sanea y no sale de subagents/")
+def _():
+    with tempfile.TemporaryDirectory() as d:
+        base = proyecto_con_skill(Path(d))
+        # Fuera de subagents/ hay un fichero CON evidencia: si la ruta escapara,
+        # la guarda lo leeria y se callaria.
+        # Sin sanear, `x/../../evil` resolveria a `sesion/evil.jsonl` (existe
+        # `subagents/agent-x/`); saneado es `agent-xevil.jsonl`, que no existe.
+        t = sesion_con_subagente(Path(d), "nada\n", "x", "nada\n")
+        (Path(d) / "sesion" / "subagents" / "agent-x").mkdir()
+        (Path(d) / "sesion" / "evil.jsonl").write_text(SKILL, encoding="utf-8")
+        marca = limpiar_marca("s1-xevil")
+        try:
+            datos = peticion("src/x.ts", t, cwd=base)
+            datos["agent_id"] = "x/../../evil"
+            res = correr(datos, cwd=base)
+            assert bloquea(res), f"la ruta escapo de subagents/: {res['crudo']}"
+        finally:
+            marca.unlink(missing_ok=True)
+
+
+@caso("SESION PRINCIPAL (sin agent_id) sigue leyendo transcript_path como siempre")
+def _():
+    with tempfile.TemporaryDirectory() as d:
+        base = proyecto_con_skill(Path(d))
+        t = sesion_con_subagente(Path(d), SKILL, "c1", "nada\n")
+        res = correr(peticion("src/x.ts", t, cwd=base), cwd=base)
+        assert res["salida"] is None, res["crudo"]
+
+
 # --- no poder preguntar no es que la respuesta sea "si" ----------------------
 
 @caso("transcript ausente: bloquea la PRIMERA vez (no deja pasar)")
@@ -408,6 +477,56 @@ def _():
         proc = subprocess.run([sh, str(envoltura)],
                               input=json.dumps(peticion("src/x.ts", None, cwd=base)),
                               capture_output=True, text=True, env=entorno, cwd=str(base))
+        assert '"deny"' in proc.stdout, f"stdout={proc.stdout!r} stderr={proc.stderr!r}"
+        assert "no hay Python" in proc.stdout, proc.stdout
+
+
+def _correr_envoltura_con(d: str, ejecutables: dict[str, str]):
+    """Corre la envoltura con `ejecutables` (nombre -> cuerpo sh) por delante en el PATH."""
+    sh = shutil.which("sh")
+    if not sh:
+        raise Saltado("no hay `sh` en esta maquina")
+    base = proyecto_con_skill(Path(d))
+    hooks = base / ".claude" / "hooks"
+    hooks.mkdir(parents=True, exist_ok=True)
+    shutil.copy(GUARDA, hooks / "secure_guard.py")
+    shutil.copy(AQUI / "secure_guard.sh", hooks / "secure_guard.sh")
+    falsos = Path(d) / "falsos"
+    falsos.mkdir()
+    for nombre, cuerpo in ejecutables.items():
+        destino = falsos / nombre
+        destino.write_text(f"#!/bin/sh\n{cuerpo}\n", encoding="utf-8", newline="\n")
+        destino.chmod(0o755)
+    entorno = dict(os.environ, CLAUDE_PROJECT_DIR=str(base),
+                   PATH=str(falsos) + os.pathsep + os.environ.get("PATH", ""))
+    # Control del montaje: el `python3` que se encuentra tiene que ser el falso.
+    control = subprocess.run([sh, "-c", "python3 -c pass"], capture_output=True, env=entorno)
+    assert control.returncode == 49, f"el python3 falso no entro: {control.returncode}"
+    t = transcript_con(Path(d), "sin evidencia\n")
+    return subprocess.run([sh, str(hooks / "secure_guard.sh")],
+                          input=json.dumps(peticion("src/x.ts", t, cwd=base)),
+                          capture_output=True, text=True, env=entorno, cwd=str(base))
+
+
+# El alias de Microsoft Store: EXISTE en el PATH, no ejecuta nada y sale con error.
+ALIAS_STORE = "echo 'Python was not found' >&2; exit 49"
+
+
+@caso("un python3 que existe pero no funciona (alias de Microsoft Store) se salta")
+def _():
+    with tempfile.TemporaryDirectory() as d:
+        real = Path(sys.executable).as_posix()
+        proc = _correr_envoltura_con(d, {"python3": ALIAS_STORE,
+                                         "python": f'exec "{real}" "$@"'})
+        assert '"deny"' in proc.stdout, f"stdout={proc.stdout!r} stderr={proc.stderr!r}"
+        assert "no hay rastro" in " ".join(json.loads(proc.stdout)["hookSpecificOutput"][
+            "permissionDecisionReason"].split()), proc.stdout
+
+
+@caso("si NINGUN Python del PATH funciona, la envoltura BLOQUEA")
+def _():
+    with tempfile.TemporaryDirectory() as d:
+        proc = _correr_envoltura_con(d, dict.fromkeys(("python3", "python", "py"), ALIAS_STORE))
         assert '"deny"' in proc.stdout, f"stdout={proc.stdout!r} stderr={proc.stderr!r}"
         assert "no hay Python" in proc.stdout, proc.stdout
 
