@@ -23,8 +23,10 @@ el instalador no la pisa. En el hook `PreToolUse`, el comando pasa a ser
 `"bash \"${CLAUDE_PROJECT_DIR:-.}\"/.claude/hooks/secure_guard.sh"`. El caso nuevo «el
 comando de settings.json encuentra la envoltura desde una subcarpeta» falla hasta hacerlo.
 
-**Cómo se verificó.** Seis casos nuevos (26 → 32). Cinco se vieron en rojo con la versión
-anterior; el sexto fija que se use `py -3` cuando los otros dos nombres no funcionan.
+**Cómo se verificó.** Seis casos nuevos (26 → 32), y el del JSON roto ahora exige que bloquee:
+antes solo miraba que no saliera `allow`, y por eso tapaba el fallo. Cinco se vieron en
+rojo con la versión anterior (ese y cuatro nuevos). Los otros dos fijan lo que ya iba
+bien: que se use `py -3` si hace falta y que calle si la skill no está instalada.
 
 ## 2026-12-27 — La guarda de seguridad elegía un Python que no funciona y dejaba pasar todo
 
