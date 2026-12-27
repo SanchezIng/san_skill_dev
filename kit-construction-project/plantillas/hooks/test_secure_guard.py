@@ -578,6 +578,15 @@ def _():
             assert '"deny"' in salida, f"{basura!r} -> {salida!r}"
 
 
+@caso("el aviso de entrada ilegible NO cita el contenido de la edicion")
+def _():
+    with tempfile.TemporaryDirectory() as d:
+        base = proyecto_con_skill(Path(d))
+        for basura in (b'{"new_string": "CANARIO-7Q', b'{"new_string": "CANARIO-7Q\xff"}'):
+            salida = _correr_crudo(basura, base)
+            assert '"deny"' in salida and "CANARIO" not in salida, salida
+
+
 @caso("entrada ilegible SIN la skill instalada: callada (no hay nada que invocar)")
 def _():
     with tempfile.TemporaryDirectory() as d:
@@ -613,6 +622,16 @@ def _():
             assert '"deny"' in salida, f"{entorno} -> {salida!r}"
 
 
+@caso("CLAUDE_PROJECT_DIR manda sobre el cwd (que puede ser otro proyecto)")
+def _():
+    with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as otro:
+        base = proyecto_con_skill(Path(d))
+        ajeno = proyecto_con_skill(Path(otro), instalada=False)
+        t = transcript_con(Path(d), "sin evidencia\n")
+        entrada = json.dumps(peticion("x.ts", t, cwd=ajeno)).encode("utf-8")
+        assert '"deny"' in _correr_crudo(entrada, ajeno, CLAUDE_PROJECT_DIR=str(base))
+
+
 @caso("el comando de settings.json encuentra la envoltura desde una subcarpeta")
 def _():
     sh = shutil.which("sh")
@@ -635,12 +654,20 @@ def _():
             shutil.copy(AQUI / nombre, hooks / nombre)
         sub = base / "src"
         sub.mkdir()
-        t = transcript_con(Path(d), "sin evidencia\n")
-        proc = subprocess.run([sh, "-c", ordenes[0]],
-                              input=json.dumps(peticion("x.ts", t, cwd=sub)),
-                              capture_output=True, text=True, cwd=str(sub),
-                              env=entorno_limpio(CLAUDE_PROJECT_DIR=str(base)))
-        assert '"deny"' in proc.stdout, f"stdout={proc.stdout!r} stderr={proc.stderr!r}"
+        def lanzar(transcript: Path) -> str:
+            proc = subprocess.run([sh, "-c", ordenes[0]],
+                                  input=json.dumps(peticion("x.ts", transcript, cwd=sub)),
+                                  capture_output=True, text=True, cwd=str(sub),
+                                  env=entorno_limpio(CLAUDE_PROJECT_DIR=str(base)))
+            assert proc.returncode == 0, proc.stderr
+            return proc.stdout
+
+        # El motivo exacto: una guarda rota tambien dice "deny", y bloquearia a todos.
+        sin = lanzar(transcript_con(Path(d), "sin evidencia\n"))
+        assert "no hay\\nrastro" in sin, sin
+        con = lanzar(transcript_con(
+            Path(d), json.dumps({"input": {"skill": "secure-coding-guard"}}) + "\n", "ok.jsonl"))
+        assert con == "", f"bloquea a quien esta en regla: {con!r}"
 
 
 def main() -> int:
