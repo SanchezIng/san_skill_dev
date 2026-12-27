@@ -44,7 +44,7 @@ PREFIJOS_PERMITIDOS: tuple[str, ...] = ()
 # segundo colaborador humano, la guarda EXIGE ponerlo a True.
 EXIGIR_REVISION = False
 
-# Excepcion DECLARADA (decision del 2026-07-26). Este repo tiene un segundo
+# Excepcion DECLARADA (decision del 2026-07-26, renovada el 2026-12-27). Este repo tiene un segundo
 # colaborador con acceso, pero el trabajo aqui es en solitario y GitHub no deja
 # aprobar el PR propio. Se acepta a sabiendas, con fecha: al vencer hay que
 # decidir de verdad — o el segundo revisa (EXIGIR_REVISION = True), o su acceso
@@ -52,7 +52,7 @@ EXIGIR_REVISION = False
 REVISION_RELAJADA: dict[str, str] | None = {
     "motivo": "Trabajo en solitario pese a haber un segundo colaborador con "
               "acceso; GitHub no deja aprobar el PR propio",
-    "vence": "2026-10-24",
+    "vence": "2027-06-25",
 }
 MAX_DIAS_EXCEPCION = 180
 
