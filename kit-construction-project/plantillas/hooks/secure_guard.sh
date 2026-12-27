@@ -1,6 +1,6 @@
 #!/bin/sh
 # Envoltura del hook PreToolUse: localiza Python y le pasa el JSON del hook por
-# stdin (`exec` conserva stdin). Existe porque el nombre del interprete no es el
+# stdin (que hereda tal cual). Existe porque el nombre del interprete no es el
 # mismo en las maquinas del equipo: en Git Bash sobre Windows suele haber
 # `python` y no `python3`, y `settings.json` no sabe elegir.
 #
@@ -25,7 +25,13 @@ funciona() {
 # Sin comillas a proposito: `py -3` son dos palabras.
 for PY in python3 python "py -3"; do
     if funciona $PY; then
-        exec $PY "$GUARDA"
+        # Sin `exec`: si la guarda revienta, su error no bloquea nada por si solo.
+        if SALIDA=$($PY "$GUARDA"); then
+            printf '%s' "$SALIDA"
+            exit 0
+        fi
+        printf '%s' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"[secure-coding-guard] BLOQUEADO: la guarda de seguridad ha fallado al ejecutarse, asi que no puede comprobar si la skill obligatoria se invoco. Revisa .claude/hooks/secure_guard.py; mientras tanto, invoca la skill secure-coding-guard a mano antes de tocar codigo."}}'
+        exit 0
     fi
 done
 

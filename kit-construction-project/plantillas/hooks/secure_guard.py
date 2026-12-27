@@ -48,6 +48,7 @@ Uso (para probarlo a mano):
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import tempfile
@@ -111,6 +112,13 @@ No poder comprobarlo NO es lo mismo que estar en regla, asi que bloquea una vez
 en vez de dejar pasar. Invoca la skill del proyecto  secure-coding-guard  y
 repite la edicion: el segundo intento no se bloquea. Fichero: {ruta}"""
 
+AVISO_ILEGIBLE = """[secure-coding-guard] BLOQUEADO: la guarda no ha podido leer los
+datos de esta edicion ({motivo}), asi que no sabe que fichero toca ni si la skill
+de seguridad se invoco.
+
+No poder leerlos NO es lo mismo que no tener nada que revisar. Repite la edicion;
+si vuelve a pasar, el problema es del hook y hay que arreglarlo, no rodearlo."""
+
 AVISO_DEGRADADO = (
     "[secure-coding-guard] La guarda corre DEGRADADA: no puede leer el transcript "
     "de la sesion, asi que no verifica nada y deja pasar las ediciones. Revisa a "
@@ -128,7 +136,24 @@ def es_codigo(ruta: str) -> bool:
     return Path(ruta).suffix.lower() in EXT_CODIGO
 
 
-def skill_instalada(raiz: str | None) -> bool:
+def raiz_proyecto(cwd: str | None) -> Path:
+    """La raiz del proyecto, que NO es la carpeta desde la que se lanza el hook.
+
+    `cwd` sigue a la sesion: tras un `cd src` es `<proyecto>/src`, ahi no hay
+    `.claude/skills`, y la guarda daba la skill por no instalada y se callaba.
+    Manda CLAUDE_PROJECT_DIR; sin ella se sube hasta la primera carpeta con `.claude`.
+    """
+    declarada = os.environ.get("CLAUDE_PROJECT_DIR")
+    if declarada and Path(declarada).is_dir():
+        return Path(declarada)
+    inicio = Path(cwd) if cwd else Path.cwd()
+    for carpeta in (inicio, *inicio.parents):
+        if (carpeta / ".claude").is_dir():
+            return carpeta
+    return inicio
+
+
+def skill_instalada(cwd: str | None) -> bool:
     """True si el proyecto tiene la skill que esta guarda exige.
 
     Heredado del hook `recordar-seguridad.sh` al que sustituye, y es la razon de
@@ -136,8 +161,7 @@ def skill_instalada(raiz: str | None) -> bool:
     el kit sin la skill quedaria con TODA edicion de codigo bloqueada y sin nada
     que invocar para desbloquearla. Exigir algo que no existe no es rigor.
     """
-    base = Path(raiz) if raiz else Path.cwd()
-    return (base / ".claude" / "skills" / "secure-coding-guard").is_dir()
+    return (raiz_proyecto(cwd) / ".claude" / "skills" / "secure-coding-guard").is_dir()
 
 
 def abrir_transcript(ruta: str):
@@ -248,11 +272,27 @@ def avisar(mensaje: str) -> int:
     return 0
 
 
+def leer_entrada() -> dict:
+    """El JSON del hook. Lanza ValueError u OSError si no se puede interpretar.
+
+    Se leen los bytes y se decodifican como UTF-8, que es lo que manda Claude Code:
+    `sys.stdin` usa la codificacion de la maquina, y con cp1252 una «Í» en la
+    edicion ya no se podia leer.
+    """
+    datos = json.loads(sys.stdin.buffer.read().decode("utf-8-sig"))
+    if not isinstance(datos, dict):
+        raise ValueError("no es un objeto JSON")
+    return datos
+
+
 def main() -> int:
     try:
-        datos = json.loads(sys.stdin.read() or "{}")
-    except (ValueError, OSError):
-        datos = {}
+        datos = leer_entrada()
+    except (ValueError, OSError) as exc:
+        # Sin el mensaje de la excepcion: puede citar contenido de la edicion.
+        if not skill_instalada(None):
+            return 0
+        return bloquear(AVISO_ILEGIBLE.format(motivo=type(exc).__name__))
 
     if datos.get("tool_name") not in TOOLS:
         return 0

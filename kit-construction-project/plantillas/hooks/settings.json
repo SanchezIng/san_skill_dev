@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .claude/hooks/secure_guard.sh",
+            "command": "bash \"${CLAUDE_PROJECT_DIR:-.}\"/.claude/hooks/secure_guard.sh",
             "timeout": 10,
             "statusMessage": "Comprobando secure-coding-guard..."
           }

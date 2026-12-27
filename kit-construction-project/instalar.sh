@@ -349,7 +349,7 @@ if [ "${AVISO_HOOK:-}" = "migrar" ]; then
     echo "       'recordar-seguridad.sh', que este kit ya no instala. Tal como"
     echo "       esta, el hook apunta a un fichero inexistente: te quedas SIN"
     echo "       guarda y sin aviso. Cambia esa linea por:"
-    echo "         \"command\": \"bash .claude/hooks/secure_guard.sh\""
+    echo '         "command": "bash \"${CLAUDE_PROJECT_DIR:-.}\"/.claude/hooks/secure_guard.sh"'
     echo "       (bloque completo en $KIT/plantillas/hooks/settings.json)"
     echo "       Comprueba luego que bloquea de verdad:"
     echo "       python3 .claude/hooks/test_secure_guard.py"

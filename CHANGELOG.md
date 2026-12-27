@@ -3,6 +3,29 @@
 Cambios del catálogo. Cada entrada dice **qué se rompía**, no solo qué se tocó:
 un changelog que solo lista archivos no evita repetir el error.
 
+## 2026-12-27 (b) — La guarda de seguridad se callaba si no podía leer la edición o no estaba en la raíz
+
+Cierra lo que la entrada de abajo dejaba abierto.
+
+**Qué se rompía.** Tres caminos por los que una edición pasaba sin guarda y sin síntoma:
+
+1. **Entrada ilegible.** Un JSON que no se podía leer contaba como «nada que revisar».
+   No hacía falta que viniera roto: `sys.stdin` usa la codificación de la máquina, y en
+   un Windows con cp1252 bastaba una «Í» en el texto. Ahora se lee como UTF-8 y, si no se
+   puede interpretar, se bloquea.
+2. **Subcarpeta.** El comando de `settings.json` era relativo y la guarda buscaba la skill
+   en el `cwd`. Lanzada desde `src/`, o no se encontraba el script o se daba la skill por
+   no instalada. Ahora manda `CLAUDE_PROJECT_DIR`.
+3. **La guarda revienta.** Si Python salía con error, la envoltura no decía nada. Ahora bloquea.
+
+**Hay que tocar a mano los proyectos ya instalados:** `settings.json` es configuración y
+el instalador no la pisa. En el hook `PreToolUse`, el comando pasa a ser
+`"bash \"${CLAUDE_PROJECT_DIR:-.}\"/.claude/hooks/secure_guard.sh"`. El caso nuevo «el
+comando de settings.json encuentra la envoltura desde una subcarpeta» falla hasta hacerlo.
+
+**Cómo se verificó.** Seis casos nuevos (26 → 32). Cinco se vieron en rojo con la versión
+anterior; el sexto fija que se use `py -3` cuando los otros dos nombres no funcionan.
+
 ## 2026-12-27 — La guarda de seguridad elegía un Python que no funciona y dejaba pasar todo
 
 Octavo retorno proyecto→kit: dos arreglos de la guarda `secure_guard`, ya en uso en
@@ -23,8 +46,7 @@ invocación del padre no le vale.
 así que lo reproducen también en Linux. Con la envoltura anterior caen los dos; en un
 Windows con el alias real cae además el caso de delegación, que ya existía.
 
-**Lo que queda abierto.** Un JSON ilegible por stdin todavía pasa sin bloquear, y la
-guarda depende del directorio de trabajo para encontrar la skill.
+**Lo que quedaba abierto** lo cierra la entrada de arriba.
 
 ## 2026-08-31 — «Ante la duda, abre issue» llenó el tablero de avisos y tapó el trabajo
 
